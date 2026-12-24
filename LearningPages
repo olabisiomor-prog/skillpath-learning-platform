@@ -1,0 +1,151 @@
+import { useEffect, useState } from "react";
+import { Link, useRoute } from "wouter";
+import { ArrowLeft, ArrowRight, CheckCircle2, RotateCcw, UserRound } from "lucide-react";
+import { trpc } from "@/lib/trpc";
+import { useAuth } from "../_core/hooks/useAuth";
+import { tracks } from "../content";
+import { buildChapters, chapterCompletionKey } from "../course-chapters";
+
+export function ChapterQuizPage() {
+  const [, params] = useRoute("/courses/:courseId/chapters/:chapterId/quiz");
+  const track = tracks.find((item) => item.id === params?.courseId);
+  const chapters = track ? buildChapters(track) : [];
+  const chapterIndex = chapters.findIndex((item) => item.id === params?.chapterId);
+  const chapter = chapters[chapterIndex];
+  const priorChapter = chapters[chapterIndex - 1];
+  const auth = useAuth();
+  const utils = trpc.useUtils();
+  const progress = trpc.learning.mine.useQuery(undefined, { enabled: !!auth.user, retry: false });
+  const enroll = trpc.learning.enroll.useMutation({ onSuccess: () => utils.learning.mine.invalidate() });
+  const save = trpc.learning.saveProgress.useMutation({ onSuccess: () => utils.learning.mine.invalidate() });
+  const row = progress.data?.find((item) => item.courseId === track?.id);
+  let completed: string[] = [];
+  try { completed = row ? JSON.parse(row.completedStages) as string[] : []; } catch { completed = []; }
+  const alreadyPassed = !!chapter && completed.includes(chapterCompletionKey(chapter.id));
+  const [answers, setAnswers] = useState<Record<number, number>>({});
+  const [score, setScore] = useState<number | null>(null);
+
+  useEffect(() => {
+    setAnswers({});
+    setScore(null);
+  }, [params?.courseId, params?.chapterId]);
+  useEffect(() => { document.title = `${chapter?.title ?? "Chapter quiz"} quiz | Skillpath`; }, [chapter]);
+  useEffect(() => { if (!auth.loading && !auth.user) window.location.assign("/login"); }, [auth.loading, auth.user]);
+
+  if (!track || !chapter) return <main className="page-wrap"><h1>Quiz not found</h1><Link href="/courses">Browse courses</Link></main>;
+  if (auth.loading || !auth.user) return <main className="page-wrap"><p role="status">{auth.loading ? "Checking your sign-in…" : "Taking you to sign in…"}</p></main>;
+  if (priorChapter && !completed.includes(chapterCompletionKey(priorChapter.id))) return <main className="page-wrap quiz-page"><p className="eyebrow">CHAPTER LOCKED</p><h1>Pass the previous chapter first</h1><p>Score at least 2 out of 4 on “{priorChapter.title}” to unlock this quiz.</p><Link className="button-primary" href={`/courses/${track.id}/chapters/${priorChapter.id}/quiz`}>Return to previous quiz <ArrowLeft size={16}/></Link></main>;
+  const passed = score !== null && score >= 2 || alreadyPassed;
+  const canSubmit = chapter.questions.every((_, index) => answers[index] !== undefined);
+  const finish = () => {
+    const result = chapter.questions.reduce((total, question, index) => total + (answers[index] === (question.answer - index - chapterIndex + question.choices.length * 2) % question.choices.length ? 1 : 0), 0);
+    setScore(result);
+    if (result >= 2 && !alreadyPassed && track) {
+      if (!row) {
+        enroll.mutate({ courseId: track.id }, { onSuccess: () => save.mutate({ courseId: track.id, completedStages: [...completed, chapterCompletionKey(chapter.id)] }) });
+      } else {
+        save.mutate({ courseId: track.id, completedStages: [...completed, chapterCompletionKey(chapter.id)] });
+      }
+    }
+  };
+  const nextChapter = chapters[chapterIndex + 1];
+  const previousHref = `/courses/${track.id}/chapters/${chapter.id}`;
+
+  return <main className="page-wrap quiz-page">
+    <Link className="back-link" href={previousHref}><ArrowLeft size={16}/> Back to lesson</Link>
+    <header className="quiz-page-heading">
+      <p className="eyebrow">CHAPTER {String(chapterIndex + 1).padStart(2, "0")} · KNOWLEDGE CHECK</p>
+      <h1>{chapter.title} quiz</h1>
+      <p>Answer four questions. A score of <b>2 out of 4</b> or better qualifies you to continue. You can retry if you do not pass.</p>
+      <div className="quiz-score-track"><span style={{ width: `${(chapterIndex / chapters.length) * 100}%` }}/></div>
+    </header>
+    {chapter.questions.map((question, index) => (
+      <fieldset className="quiz-question" key={question.prompt} disabled={score !== null}>
+        <legend>{index + 1}. {question.prompt}</legend>
+        {question.choices.map((_, option) => question.choices[(option + index + chapterIndex) % question.choices.length]).map((choice, option) => (
+          <label className="quiz-choice" key={choice}>
+            <input type="radio" name={`quiz-${chapter.id}-${index}`} value={option} checked={answers[index] === option} onChange={() => setAnswers((old) => ({ ...old, [index]: option }))}/>
+            <span>{choice}</span>
+          </label>
+        ))}
+        {score !== null && <p className={answers[index] === (question.answer - index - chapterIndex + question.choices.length * 2) % question.choices.length ? "quiz-feedback correct" : "quiz-feedback incorrect"} role="status">{answers[index] === (question.answer - index - chapterIndex + question.choices.length * 2) % question.choices.length ? "Correct. " : `Correct answer: ${question.choices[question.answer]}. `}{question.explanation}</p>}
+      </fieldset>
+    ))}
+    {score === null ? <button className="button-primary" disabled={!canSubmit} onClick={finish}>Submit answers <ArrowRight size={16}/></button> : <section className={`quiz-result ${passed ? "passed" : "retry"}`} aria-live="polite">
+      <span className="quiz-result-icon">{passed ? <CheckCircle2/> : <RotateCcw/>}</span>
+      <div><h2>{passed ? "You’re qualified to continue" : "Not quite—review and try again"}</h2><p>You scored <b>{score}/4</b>. {passed ? "Your chapter progress is being saved to your account." : "You need at least 2 correct answers. Revisit the lesson, then retake the quiz."}</p></div>
+      {passed ? (save.isPending || enroll.isPending ? <button className="button-primary" disabled>Saving your progress…</button> : !alreadyPassed && !save.isSuccess ? <button className="button-primary" disabled>Confirming progress…</button> : nextChapter ? <Link className="button-primary" href={`/courses/${track.id}/chapters/${nextChapter.id}`}>Next chapter <ArrowRight size={16}/></Link> : <Link className="button-primary" href={`/courses/${track.id}`}>View course completion <ArrowRight size={16}/></Link>) : <button className="button-secondary" onClick={() => { setAnswers({}); setScore(null); }}>Retake quiz <RotateCcw size={16}/></button>}
+    </section>}
+    {save.isError && <p className="quiz-feedback incorrect" role="alert">Your score was recorded on screen, but progress could not be saved. Please retry once your connection is restored.</p>}
+    {enroll.isError && <p className="quiz-feedback incorrect" role="alert">We could not enroll you in this course yet. Please return to the course page and try again.</p>}
+    <ChapterStepper trackId={track.id} chapters={chapters} activeIndex={chapterIndex} completed={completed}/>
+  </main>;
+}
+
+function ChapterStepper({ trackId, chapters, activeIndex, completed }: { trackId: string; chapters: ReturnType<typeof buildChapters>; activeIndex: number; completed: string[] }) {
+  let unlockedThrough = 0;
+  while (unlockedThrough < chapters.length - 1 && completed.includes(chapterCompletionKey(chapters[unlockedThrough].id))) unlockedThrough += 1;
+  return <nav className="chapter-stepper" aria-label="Course chapter navigation">
+    <Link className="stepper-arrow" href={activeIndex > 0 ? `/courses/${trackId}/chapters/${chapters[activeIndex - 1].id}` : `/courses/${trackId}`} aria-label="Previous chapter"><ArrowLeft size={18}/><span>Previous</span></Link>
+    <div className="stepper-numbers">{chapters.map((chapter, index) => index <= unlockedThrough ? <Link key={chapter.id} href={`/courses/${trackId}/chapters/${chapter.id}`} className={`stepper-number ${activeIndex === index ? "active" : ""} ${completed.includes(chapterCompletionKey(chapter.id)) ? "done" : ""}`} aria-label={`Chapter ${index + 1}: ${chapter.title}`} aria-current={index === activeIndex ? "step" : undefined}>{index + 1}</Link> : <button key={chapter.id} className="stepper-number locked" type="button" disabled aria-label={`Chapter ${index + 1} locked until the previous quiz is passed`}>{index + 1}</button>)}</div>
+    {activeIndex < chapters.length - 1 ? <Link className="stepper-arrow" href={`/courses/${trackId}/chapters/${chapters[activeIndex + 1].id}`} aria-label="Next chapter"><span>Next</span><ArrowRight size={18}/></Link> : <span className="stepper-arrow muted">Course end</span>}
+  </nav>;
+}
+
+type LearnerProfile = { username: string; phone: string; country: string; address: string; avatar: string };
+const blankProfile: LearnerProfile = { username: "", phone: "", country: "", address: "", avatar: "" };
+
+export function ProfilePage() {
+  const auth = useAuth();
+  const progress = trpc.learning.mine.useQuery(undefined, { enabled: !!auth.user, retry: false });
+  const key = `skillpath-profile-v1:${auth.user?.openId ?? auth.user?.email ?? "learner"}`;
+  const [profile, setProfile] = useState<LearnerProfile>(blankProfile);
+  const [saved, setSaved] = useState(false);
+  const [avatarError, setAvatarError] = useState("");
+  useEffect(() => {
+    document.title = "Learner profile | Skillpath";
+    try { setProfile({ ...blankProfile, ...JSON.parse(localStorage.getItem(key) ?? "{}") as Partial<LearnerProfile> }); } catch { setProfile(blankProfile); }
+  }, [key]);
+  useEffect(() => { if (!auth.loading && !auth.user) window.location.assign("/login"); }, [auth.loading, auth.user]);
+  if (!auth.user) return <main className="page-wrap"><p role="status">{auth.loading ? "Checking your sign-in…" : "Taking you to sign in…"}</p></main>;
+  const saveProfile = (event: React.FormEvent<HTMLFormElement>) => { event.preventDefault(); localStorage.setItem(key, JSON.stringify(profile)); setSaved(true); window.setTimeout(() => setSaved(false), 4000); };
+  const selectAvatar = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/") || file.size > 1024 * 1024) { setAvatarError("Choose an image under 1 MB."); return; }
+    const reader = new FileReader();
+    reader.onload = () => { if (typeof reader.result === "string") { setProfile((old) => ({ ...old, avatar: reader.result as string })); setAvatarError(""); } };
+    reader.readAsDataURL(file);
+  };
+  const initials = (auth.user.name ?? auth.user.email ?? "SP").split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("");
+  return <main className="page-wrap profile-page">
+    <header className="profile-heading"><div className="profile-avatar" aria-label="Profile avatar">{profile.avatar ? <img src={profile.avatar} alt="Your profile"/> : initials || <UserRound/>}</div><div><p className="eyebrow">LEARNER PROFILE</p><h1>Your learning details</h1><p>Keep your profile and learning status easy to review.</p></div></header>
+    <div className="profile-layout">
+      <form className="cv-form profile-form" onSubmit={saveProfile}>
+        <h2>Profile information</h2>
+        <label>Profile picture (optional)<input type="file" accept="image/*" onChange={selectAvatar}/></label>
+        {avatarError && <p className="quiz-feedback incorrect" role="alert">{avatarError}</p>}
+        <label>Full name<input value={auth.user.name ?? ""} readOnly aria-describedby="profile-managed"/></label>
+        <label>Username<input autoComplete="username" value={profile.username} onChange={(event) => setProfile({ ...profile, username: event.target.value })} placeholder="Choose a display name"/></label>
+        <label>Email address<input type="email" value={auth.user.email ?? ""} readOnly aria-describedby="profile-managed"/></label>
+        <p className="profile-note" id="profile-managed">Name and email come from your Manus sign-in. Skillpath cannot edit your Manus account details here.</p>
+        <label>Phone number<input type="tel" autoComplete="tel" value={profile.phone} onChange={(event) => setProfile({ ...profile, phone: event.target.value })} placeholder="Include international country code, e.g. +234…"/></label>
+        <label>Country / nationality<input autoComplete="country-name" value={profile.country} onChange={(event) => setProfile({ ...profile, country: event.target.value })} placeholder="Your country"/></label>
+        <label>Residential address<input autoComplete="street-address" value={profile.address} onChange={(event) => setProfile({ ...profile, address: event.target.value })} placeholder="Optional"/></label>
+        <p className="privacy-note">Profile fields are saved only in this browser on this device. They are not uploaded to Skillpath or synchronized across devices. Avoid entering sensitive information on a shared device.</p>
+        <button className="button-primary" type="submit">Save profile <CheckCircle2 size={16}/></button>
+        {saved && <p role="status" className="quiz-feedback correct">Your profile was saved in this browser.</p>}
+      </form>
+      <section className="profile-courses">
+        <p className="eyebrow">YOUR LEARNING</p><h2>Course progress</h2>
+        {progress.isLoading ? <p role="status">Loading your course progress…</p> : (progress.data ?? []).length ? <ul>{(progress.data ?? []).map((row) => {
+          const track = tracks.find((item) => item.id === row.courseId); if (!track) return null;
+          let done: string[] = []; try { done = JSON.parse(row.completedStages) as string[]; } catch { done = []; }
+          const chapters = buildChapters(track); const count = chapters.filter((chapter) => done.includes(chapterCompletionKey(chapter.id))).length;
+          const status = count === chapters.length ? "Completed" : "Ongoing";
+          return <li key={row.courseId}><Link href={`/courses/${track.id}`}><b>{track.title}</b><span className={`profile-status ${status.toLowerCase()}`}>{status}</span><small>{count} of {chapters.length} chapters passed</small></Link></li>;
+        })}</ul> : <div className="empty-state"><p>No enrolled courses yet.</p><Link className="inline-link" href="/courses">Browse courses <ArrowRight size={16}/></Link></div>}
+      </section>
+    </div>
+  </main>;
+}

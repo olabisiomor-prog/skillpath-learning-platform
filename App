@@ -1,0 +1,19 @@
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import NotFound from "@/pages/NotFound";
+import { Link, Route, Switch } from "wouter";
+import ErrorBoundary from "./components/ErrorBoundary";
+import { CertificatePolicyPage, SocialPresencePage } from "./pages/GuidancePages";
+import { ThemeProvider } from "./contexts/ThemeContext";
+import { useAuth } from "./_core/hooks/useAuth";
+import { HomePage, LoginPage, DashboardPage, CoursesPage, CoursePage, ChapterLessonPage, CvBuilderPage, PlatformGuidePage } from "./pages/ProductPages";
+import { ChapterQuizPage, ProfilePage } from "./pages/LearningPages";
+
+function SiteFrame({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  const homeTarget = user ? "/dashboard" : "/login";
+  const menu = <details className="nav-options"><summary aria-label="Open site options"><span aria-hidden="true">☰</span><span>Options</span></summary><div><Link href="/courses">Pick a course</Link><Link href="/dashboard">Dashboard</Link><Link href="/profile">Learner profile</Link><Link href="/cv-builder">CV builder</Link><Link href="/certificate-policy">Certificates</Link><Link href="/social-presence">Social media guide</Link></div></details>;
+  return <div className="product-shell"><header className="product-header"><div className="product-header-inner">{menu}<Link className="product-brand" href={homeTarget} aria-label={user ? "Skillpath dashboard" : "Sign in to Skillpath"}><span className="brand-mark">S.</span><span>skillpath</span></Link><nav className="product-nav" aria-label="Main navigation"><Link href="/courses">Courses</Link><Link href="/cv-builder">CV builder</Link><div className="nav-guides"><span>Guides</span><div><Link href="/freelancing/fiverr">Fiverr</Link><Link href="/freelancing/upwork">Upwork</Link><Link href="/freelancing/linkedin">LinkedIn</Link><Link href="/social-presence">Social presence</Link><Link href="/certificate-policy">Certificates</Link></div></div>{user?<Link className="nav-profile" href="/profile" aria-label="Open learner profile"><span aria-hidden="true">{(user.name ?? user.email ?? "S").trim().charAt(0).toUpperCase()}</span><span>Profile</span></Link>:<Link className="nav-account" href="/login">Sign in <span aria-hidden="true">→</span></Link>}</nav></div></header>{children}<footer className="product-footer"><Link className="product-brand" href={homeTarget}><span className="brand-mark">S.</span><span>skillpath</span></Link><p>Practical learning for real client work.</p><nav className="footer-guides" aria-label="Additional guides"><Link href="/certificate-policy">Certificate policy</Link><Link href="/social-presence">Social presence</Link></nav><span>Independent learning guidance. Platform terms and fees may change.</span></footer></div>;
+}
+function Router(){return <SiteFrame><Switch><Route path="/" component={HomePage}/><Route path="/login" component={LoginPage}/><Route path="/dashboard" component={DashboardPage}/><Route path="/profile" component={ProfilePage}/><Route path="/courses" component={CoursesPage}/><Route path="/courses/:courseId/chapters/:chapterId/quiz" component={ChapterQuizPage}/><Route path="/courses/:courseId/chapters/:chapterId" component={ChapterLessonPage}/><Route path="/courses/:courseId" component={CoursePage}/><Route path="/certificate-policy" component={CertificatePolicyPage}/><Route path="/social-presence" component={SocialPresencePage}/><Route path="/cv-builder" component={CvBuilderPage}/><Route path="/freelancing/:platform" component={PlatformGuidePage}/><Route path="/404" component={NotFound}/><Route component={NotFound}/></Switch></SiteFrame>;}
+export default function App(){return <ErrorBoundary><ThemeProvider defaultTheme="light"><TooltipProvider><Toaster/><Router/></TooltipProvider></ThemeProvider></ErrorBoundary>;}

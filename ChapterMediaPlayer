@@ -1,0 +1,15 @@
+import { useEffect, useRef, useState } from "react";
+
+export default function ChapterMediaPlayer({ title, script }: { title: string; script: string }) {
+  const [playing, setPlaying] = useState(false); const [wordIndex, setWordIndex] = useState(-1);
+  const supported = typeof window !== "undefined" && "speechSynthesis" in window;
+  useEffect(() => () => { if (supported) window.speechSynthesis.cancel(); }, [supported]);
+  const start = (resume = false) => { if (!supported) return; if (resume && window.speechSynthesis.paused) { window.speechSynthesis.resume(); setPlaying(true); return; } window.speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(script); u.onstart = () => setPlaying(true); u.onend = () => { setPlaying(false); setWordIndex(-1); }; u.onerror = () => setPlaying(false); u.onboundary = (event) => { if (event.name === "word") setWordIndex(script.slice(0, event.charIndex).trim().split(/\s+/).filter(Boolean).length); }; window.speechSynthesis.speak(u); };
+  let word = -1;
+  return <section className={`chapter-player${playing ? " is-playing" : ""}`} aria-label={`Optional narrated lesson: ${title}`}>
+    <div className="whiteboard" aria-hidden="true"><div className="whiteboard-label">SKILLPATH LESSON BOARD <span>{playing ? "WRITING" : "READY"}</span></div><div className="board-sketch"><span className="sketch-node">GOAL</span><i/><span className="sketch-node">PLAN</span><i/><span className="sketch-node">CHECK</span><b className="sketch-hand">✍</b></div><div className="board-chalk">Learn it. Try it. Review it.</div></div>
+    <div className="player-controls"><div><strong>Narrated board lesson · prototype</strong><p>Optional browser-rendered narration with a visual board and transcript. This is not a downloadable MP4; voice availability depends on your device.</p></div><div className="player-buttons">{playing ? <button type="button" onClick={() => { window.speechSynthesis.pause(); setPlaying(false); }} aria-label="Pause lesson narration">Pause</button> : <button type="button" onClick={() => start(supported && window.speechSynthesis.paused)} aria-label={supported ? "Play lesson narration" : "Speech unavailable"} disabled={!supported}>Play narration</button>}<button type="button" onClick={() => start()} disabled={!supported} aria-label="Restart lesson narration">Restart</button></div></div>
+    <p className="caption-label">LESSON CAPTIONS / TRANSCRIPT</p><p className="lesson-transcript" aria-live="polite">{script.split(/(\s+)/).map((part, i) => { const index = /\S/.test(part) ? word++ : -1; return <span key={i} className={index === wordIndex ? "spoken-word" : undefined}>{part}</span>; })}</p>
+    <p className="speech-note" role="status">{!supported ? "Audio narration is not available in this browser; the full lesson transcript is shown." : "Speech is provided by your browser. Word highlighting follows speech boundary events where supported; alignment may not be available on every device."}</p>
+  </section>;
+}
